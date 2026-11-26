@@ -83,7 +83,9 @@ impl NotesApp {
 
         if ctx.input.take_key(Key::Char('s')) {
             self.state.save_now();
-            ctx.toast(Some(Icon::Check), "Saved locally");
+            if let Some((icon, message)) = save_feedback(&self.state.save_state) {
+                ctx.toast(Some(icon), &message);
+            }
         }
     }
 }
@@ -359,6 +361,14 @@ fn panes(width: f32, height: f32) -> [Rect; 3] {
     [nav, list, editor]
 }
 
+fn save_feedback(save_state: &SaveState) -> Option<(Icon, String)> {
+    match save_state {
+        SaveState::Saved => Some((Icon::Check, "Saved locally".to_string())),
+        SaveState::Error(error) => Some((Icon::Warning, error.clone())),
+        SaveState::Dirty | SaveState::Saving => None,
+    }
+}
+
 fn unix_millis() -> i64 {
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -382,5 +392,16 @@ mod tests {
         assert!(editor.max.x <= 860.0);
         assert!(editor.max.y <= 620.0);
         assert!(editor.width() >= 400.0);
+    }
+
+    #[test]
+    fn manual_save_feedback_matches_save_state() {
+        let (_, saved) = save_feedback(&SaveState::Saved).unwrap();
+        assert_eq!(saved, "Saved locally");
+
+        let (_, error) = save_feedback(&SaveState::Error("disk full".to_string())).unwrap();
+        assert_eq!(error, "disk full");
+        assert!(save_feedback(&SaveState::Dirty).is_none());
+        assert!(save_feedback(&SaveState::Saving).is_none());
     }
 }
