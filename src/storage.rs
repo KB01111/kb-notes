@@ -73,15 +73,15 @@ impl Storage {
     }
 
     pub fn load(&self) -> Result<LoadOutcome, StorageError> {
-        let text = match fs::read_to_string(&self.path) {
-            Ok(text) => text,
+        let bytes = match fs::read(&self.path) {
+            Ok(bytes) => bytes,
             Err(error) if error.kind() == io::ErrorKind::NotFound => {
                 return Ok(LoadOutcome::Missing);
             }
             Err(error) => return Err(StorageError::Io(error)),
         };
 
-        match parse_notebook(&text) {
+        match parse_notebook(&bytes) {
             Ok(notebook) => Ok(LoadOutcome::Loaded(notebook)),
             Err(StorageError::UnsupportedSchema(version)) => {
                 Err(StorageError::UnsupportedSchema(version))
@@ -156,8 +156,8 @@ impl Storage {
     }
 }
 
-fn parse_notebook(text: &str) -> Result<Notebook, StorageError> {
-    let value: Value = serde_json::from_str(text).map_err(StorageError::Json)?;
+fn parse_notebook(bytes: &[u8]) -> Result<Notebook, StorageError> {
+    let value: Value = serde_json::from_slice(bytes).map_err(StorageError::Json)?;
     let version = value
         .get("schema_version")
         .and_then(Value::as_u64)
@@ -168,7 +168,7 @@ fn parse_notebook(text: &str) -> Result<Notebook, StorageError> {
         return Err(StorageError::UnsupportedSchema(version));
     }
 
-    let notebook: Notebook = serde_json::from_str(text).map_err(StorageError::Json)?;
+    let notebook: Notebook = serde_json::from_slice(bytes).map_err(StorageError::Json)?;
     notebook.validate().map_err(StorageError::InvalidNotebook)?;
     Ok(notebook)
 }
@@ -226,6 +226,30 @@ mod tests {
             std::fs::read_to_string(&backup_path).unwrap(),
             "{ definitely not json"
         );
+        assert!(
+            std::fs::read_to_string(&path)
+                .unwrap()
+                .contains("schema_version")
+        );
+    }
+
+    #[test]
+    fn non_utf8_corrupt_file_is_backed_up_and_replaced() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("notes.json");
+        let corrupt_bytes = [0xff, 0xfe, 0x00];
+        std::fs::write(&path, corrupt_bytes).unwrap();
+        let storage = Storage::new(path.clone());
+
+        let Ok(LoadOutcome::Recovered {
+            notebook,
+            backup_path,
+        }) = storage.load()
+        else {
+            panic!("expected recovery outcome");
+        };
+        assert_eq!(notebook, Notebook::default());
+        assert_eq!(std::fs::read(&backup_path).unwrap(), corrupt_bytes);
         assert!(
             std::fs::read_to_string(&path)
                 .unwrap()
